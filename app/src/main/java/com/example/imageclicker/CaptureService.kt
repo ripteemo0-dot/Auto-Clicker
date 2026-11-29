@@ -16,6 +16,8 @@ import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import org.opencv.android.OpenCVLoader
 import org.opencv.android.Utils
 import org.opencv.core.Core
@@ -31,6 +33,7 @@ class CaptureService : Service() {
     private val thread = HandlerThread("scan").apply { start() }
     private lateinit var handler: Handler
     private var lastClick = 0L
+    private var lastNote = 0L
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -41,6 +44,16 @@ class CaptureService : Service() {
         handler = Handler(thread.looper)
     }
 
+    private fun builder() = Notification.Builder(this, "scan")
+        .setContentTitle("Image Clicker aktif")
+        .setSmallIcon(android.R.drawable.ic_menu_search)
+
+    // Skor kecocokan ditampilkan di notifikasi supaya mudah disetel
+    private fun note(text: String) {
+        getSystemService(NotificationManager::class.java)
+            .notify(1, builder().setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).build())
+    }
+
     @Suppress("DEPRECATION")
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         if (i == null || i.action == "stop") { stopSelf(); return START_NOT_STICKY }
@@ -48,10 +61,7 @@ class CaptureService : Service() {
 
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("scan", "Auto klik", NotificationManager.IMPORTANCE_LOW))
-        val n = Notification.Builder(this, "scan")
-            .setContentTitle("Image Clicker aktif")
-            .setSmallIcon(android.R.drawable.ic_menu_search).build()
-        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        startForeground(1, builder().build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
 
         val mp = getSystemService(MediaProjectionManager::class.java)
             .getMediaProjection(i.getIntExtra("code", 0), i.getParcelableExtra<Intent>("data")!!)
@@ -60,10 +70,12 @@ class CaptureService : Service() {
             override fun onStop() { stopSelf() }
         }, handler)
 
-        val m = resources.displayMetrics
-        reader = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 2)
+        // Ukuran asli layar: jika beda, hasil tangkapan diskalakan dan gambar tidak cocok
+        val dm = DisplayMetrics()
+        getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(dm)
+        reader = ImageReader.newInstance(dm.widthPixels, dm.heightPixels, PixelFormat.RGBA_8888, 2)
         display = mp.createVirtualDisplay(
-            "scan", m.widthPixels, m.heightPixels, m.densityDpi,
+            "scan", dm.widthPixels, dm.heightPixels, dm.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, null
         )
         projection = mp
@@ -79,26 +91,30 @@ class CaptureService : Service() {
         val img = reader?.acquireLatestImage() ?: return
         val w = img.width; val h = img.height
         val gray = Mat()
-        img.use {
-            val p = it.planes[0]
-            val bmp = Bitmap.createBitmap(p.rowStride / p.pixelStride, h, Bitmap.Config.ARGB_8888)
-            bmp.copyPixelsFromBuffer(p.buffer)
-            val rgba = Mat()
-            Utils.bitmapToMat(bmp, rgba)
-            Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
-            rgba.release(); bmp.recycle()
-        }
-        val view = gray.submat(0, h, 0, w) // buang padding baris
+        var view: Mat? = null
         try {
+            img.use {
+                val p = it.planes[0]
+                val bmp = Bitmap.createBitmap(p.rowStride / p.pixelStride, h, Bitmap.Config.ARGB_8888)
+                bmp.copyPixelsFromBuffer(p.buffer)
+                val rgba = Mat()
+                Utils.bitmapToMat(bmp, rgba)
+                Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+                rgba.release(); bmp.recycle()
+            }
+            view = gray.submat(0, h, 0, w) // buang padding baris
             if (System.currentTimeMillis() - lastClick < 2000) return // jeda agar tidak spam klik
+
+            var best = -1.0; var skipped = 0
             // shortcut: template dibaca ulang tiap scan, ganti cache jika daftar gambar banyak
             for (f in File(filesDir, "templates").listFiles().orEmpty()) {
                 val t = Imgcodecs.imread(f.path, Imgcodecs.IMREAD_GRAYSCALE)
-                if (t.empty() || t.cols() > w || t.rows() > h) { t.release(); continue }
+                if (t.empty() || t.cols() > w || t.rows() > h) { t.release(); skipped++; continue }
                 val r = Mat()
                 Imgproc.matchTemplate(view, t, r, Imgproc.TM_CCOEFF_NORMED)
                 val mm = Core.minMaxLoc(r)
-                val hit = mm.maxVal >= 0.85
+                best = maxOf(best, mm.maxVal)
+                val hit = mm.maxVal >= THRESHOLD
                 if (hit) {
                     ClickService.instance?.tap((mm.maxLoc.x + t.cols() / 2).toFloat(), (mm.maxLoc.y + t.rows() / 2).toFloat())
                     lastClick = System.currentTimeMillis()
@@ -106,8 +122,17 @@ class CaptureService : Service() {
                 r.release(); t.release()
                 if (hit) break
             }
+
+            val now = System.currentTimeMillis()
+            if (now - lastNote > 1000) {
+                lastNote = now
+                note("Layar ${w}x$h | skor terbaik ${"%.2f".format(best)} (butuh ≥ $THRESHOLD)" +
+                    if (skipped > 0) " | $skipped gambar dilewati (lebih besar dari layar)" else "")
+            }
+        } catch (e: Exception) {
+            note("Error: ${e.message}")
         } finally {
-            view.release(); gray.release()
+            view?.release(); gray.release()
         }
     }
 
@@ -119,5 +144,8 @@ class CaptureService : Service() {
         super.onDestroy()
     }
 
-    companion object { @Volatile var instance: CaptureService? = null }
+    companion object {
+        @Volatile var instance: CaptureService? = null
+        const val THRESHOLD = 0.80
+    }
 }
