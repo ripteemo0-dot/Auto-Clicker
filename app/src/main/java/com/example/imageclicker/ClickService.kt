@@ -13,7 +13,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
@@ -25,8 +24,7 @@ class ClickService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
-        root?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
-        root = null
+        hideOverlay()
         return super.onUnbind(intent)
     }
 
@@ -39,45 +37,51 @@ class ClickService : AccessibilityService() {
         dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
-    // Tombol mengambang: TYPE_ACCESSIBILITY_OVERLAY tidak butuh izin "tampil di atas aplikasi lain"
-    private fun showOverlay() {
+    fun hideOverlay() {
+        root?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
+        root = null
+    }
+
+    // TYPE_ACCESSIBILITY_OVERLAY tidak butuh izin "tampil di atas aplikasi lain"
+    fun showOverlay() {
         if (root != null) return
         val ctx = ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault)
         val wm = getSystemService(WindowManager::class.java)
-        val size = (48 * resources.displayMetrics.density).toInt()
+        val d = resources.displayMetrics.density
+        val size = (44 * d).toInt()
 
-        val menu = LinearLayout(ctx).apply {
+        fun open(extra: String? = null) = startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .apply { extra?.let { putExtra(it, true) } }
+        )
+
+        val panel = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            addView(Button(ctx).apply {
-                text = "Mulai"
-                setOnClickListener {
-                    (parent as View).visibility = View.GONE
-                    startActivity(
-                        Intent(this@ClickService, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            .putExtra("start", true)
-                    )
-                }
-            })
-            addView(Button(ctx).apply {
-                text = "Berhenti"
-                setOnClickListener {
-                    (parent as View).visibility = View.GONE
-                    startService(Intent(this@ClickService, CaptureService::class.java).setAction("stop"))
-                }
-            })
+            background = GradientDrawable().apply { setColor(Color.parseColor("#CC333333")); cornerRadius = 12 * d }
         }
+        fun item(symbol: String, color: String, action: () -> Unit) {
+            panel.addView(TextView(ctx).apply {
+                text = symbol; textSize = 22f; gravity = Gravity.CENTER
+                setTextColor(Color.parseColor(color))
+                setOnClickListener { panel.visibility = View.GONE; action() }
+            }, LinearLayout.LayoutParams(size, size))
+        }
+        item("▶", "#2196F3") { open("start") }                                  // mulai
+        item("■", "#F44336") { CaptureService.instance?.stopSelf() }           // berhenti
+        item("＋", "#4CAF50") { open("add") }                                   // tambah gambar tombol
+        item("⚙", "#FFC107") { open() }                                        // buka aplikasi
+        item("✕", "#BDBDBD") { CaptureService.instance?.stopSelf(); hideOverlay() } // tutup tombol
 
         val bubble = TextView(ctx).apply {
             text = "⚡"; textSize = 22f; gravity = Gravity.CENTER
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#CC3F51B5")) }
         }
-
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             addView(bubble, LinearLayout.LayoutParams(size, size))
-            addView(menu)
+            addView(panel, LinearLayout.LayoutParams(size, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
 
         val lp = WindowManager.LayoutParams(
@@ -97,7 +101,7 @@ class ClickService : AccessibilityService() {
                     if (moved) { lp.x = sx + dx; lp.y = sy + dy; wm.updateViewLayout(box, lp) }
                 }
                 MotionEvent.ACTION_UP -> if (!moved) {
-                    menu.visibility = if (menu.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                    panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                 }
             }
             true
