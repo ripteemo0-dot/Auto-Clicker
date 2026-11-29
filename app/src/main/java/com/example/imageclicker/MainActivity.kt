@@ -3,7 +3,6 @@ package com.example.imageclicker
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
-import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -26,7 +25,7 @@ class MainActivity : Activity() {
         btn("1. Aktifkan Accessibility") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         btn("2. Tambah gambar tombol") { pick() }
         btn("3. Mulai") { start() }
-        btn("Berhenti") { startService(Intent(this, CaptureService::class.java).setAction("stop")) }
+        btn("Berhenti") { ClickService.instance?.stopScan() }
         btn("Hapus semua gambar") { dir.listFiles()?.forEach { it.delete() } }
         setContentView(box)
 
@@ -41,7 +40,6 @@ class MainActivity : Activity() {
 
     // dipicu tombol mengambang
     private fun handleExtras(i: Intent) {
-        if (i.getBooleanExtra("start", false)) start()
         if (i.getBooleanExtra("add", false)) pick()
     }
 
@@ -55,9 +53,10 @@ class MainActivity : Activity() {
     }
 
     private fun start() {
-        if (ClickService.instance == null) return toast("Aktifkan Accessibility dulu")
+        val svc = ClickService.instance ?: return toast("Aktifkan Accessibility dulu")
         if (dir.listFiles().isNullOrEmpty()) return toast("Tambah gambar tombol dulu")
-        startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 1)
+        svc.startScan()
+        moveTaskToBack(true) // kembali ke aplikasi sebelumnya
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
@@ -65,12 +64,6 @@ class MainActivity : Activity() {
     @Deprecated("pakai API lama agar tanpa dependensi AndroidX")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         if (res != RESULT_OK || data == null) return
-        if (req == 1) {
-            startForegroundService(
-                Intent(this, CaptureService::class.java).putExtra("code", res).putExtra("data", data)
-            )
-            moveTaskToBack(true) // kembali ke aplikasi sebelumnya
-        }
         if (req == 2) contentResolver.openInputStream(data.data!!)!!.use { i ->
             File(dir, "${System.currentTimeMillis()}.png").outputStream().use { i.copyTo(it) }
         }
