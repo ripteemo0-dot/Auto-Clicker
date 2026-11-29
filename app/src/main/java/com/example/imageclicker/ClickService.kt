@@ -21,6 +21,8 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.animation.OvershootInterpolator
+import android.text.TextUtils
+import android.widget.Toast
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.opencv.android.OpenCVLoader
@@ -210,11 +212,36 @@ class ClickService : AccessibilityService() {
             visibility = View.GONE
             background = GradientDrawable().apply { setColor(Color.parseColor("#CC333333")); cornerRadius = 12 * d }
         }
+        // daftar preset, tampil di samping toolbar saat ☰ diketuk
+        val presetPanel = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply { setColor(Color.parseColor("#CC333333")); cornerRadius = 12 * d }
+        }
+        fun fillPresets() {
+            presetPanel.removeAllViews()
+            val active = Presets.active(this)
+            for (n in Presets.names(this)) {
+                presetPanel.addView(TextView(ctx).apply {
+                    val on = n == active
+                    text = if (on) "✓ $n" else n
+                    textSize = 14f; setSingleLine(); ellipsize = TextUtils.TruncateAt.END
+                    maxWidth = (160 * d).toInt()
+                    setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
+                    setTextColor(Color.parseColor(if (on) "#FFC107" else "#FFFFFF"))
+                    setOnClickListener {
+                        Presets.setActive(this@ClickService, n)
+                        presetPanel.visibility = View.GONE; panel.visibility = View.GONE
+                        Toast.makeText(this@ClickService, "Preset: $n", Toast.LENGTH_SHORT).show()
+                    }
+                })
+            }
+        }
         fun item(symbol: String, color: String, action: () -> Unit) {
             panel.addView(TextView(ctx).apply {
                 text = symbol; textSize = 22f; gravity = Gravity.CENTER
                 setTextColor(Color.parseColor(color))
-                setOnClickListener { panel.visibility = View.GONE; action() }
+                setOnClickListener { panel.visibility = View.GONE; presetPanel.visibility = View.GONE; action() }
             }, LinearLayout.LayoutParams(size, size))
         }
         // satu tombol Mulai/Berhenti; panel tetap terbuka supaya animasinya terlihat
@@ -226,16 +253,30 @@ class ClickService : AccessibilityService() {
         toggleBtn = tg
         paintToggle()
         item("＋", "#4CAF50") { open("add") }                       // tambah gambar tombol
-        item("⚙", "#FFC107") { open() }                            // buka aplikasi
+        panel.addView(TextView(ctx).apply {                        // pilih preset
+            text = "☰"; textSize = 22f; gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#FFC107"))
+            setOnClickListener {
+                if (presetPanel.visibility == View.VISIBLE) presetPanel.visibility = View.GONE
+                else { fillPresets(); presetPanel.visibility = View.VISIBLE }
+            }
+        }, LinearLayout.LayoutParams(size, size))
         item("✕", "#BDBDBD") { stopScan(); hideOverlay() }         // tutup tombol
 
         val b = TextView(ctx).apply { text = "⚡"; textSize = 22f; gravity = Gravity.CENTER }
         bubble = b
         paintBubble()
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(panel, LinearLayout.LayoutParams(size, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(presetPanel, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = (6 * d).toInt() })
+        }
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             addView(b, LinearLayout.LayoutParams(size, size))
-            addView(panel, LinearLayout.LayoutParams(size, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
 
         val lp = WindowManager.LayoutParams(
@@ -256,6 +297,7 @@ class ClickService : AccessibilityService() {
                 }
                 MotionEvent.ACTION_UP -> if (!moved) {
                     panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                    if (panel.visibility == View.GONE) presetPanel.visibility = View.GONE
                 }
             }
             true
