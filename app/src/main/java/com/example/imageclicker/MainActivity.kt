@@ -4,12 +4,16 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -19,6 +23,7 @@ import java.io.File
 class MainActivity : Activity() {
     private val dir get() = Presets.dir(this) // folder gambar milik preset aktif
     private lateinit var info: TextView
+    private lateinit var list: LinearLayout
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -28,12 +33,12 @@ class MainActivity : Activity() {
 
         btn("1. Aktifkan Accessibility") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         btn("2. Tambah gambar tombol (ke preset aktif)") { pick() }
-        btn("3. Mulai") { start() }
-        btn("Berhenti") { ClickService.instance?.stopScan() }
         btn("Pilih preset") { choosePreset() }
         btn("Preset baru") { newPreset() }
         btn("Hapus preset ini") { removePreset() }
-        btn("Hapus semua gambar di preset ini") { dir.listFiles()?.forEach { it.delete() } }
+        btn("Hapus semua gambar di preset ini") { confirmClear() }
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 32, 0, 0) }
+        box.addView(list)
         setContentView(ScrollView(this).apply { addView(box) })
 
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
@@ -58,6 +63,58 @@ class MainActivity : Activity() {
         info.text = "Accessibility: ${if (ClickService.instance != null) "aktif" else "mati"}\n" +
             "Preset aktif: ${Presets.active(this)}\n" +
             "Gambar tombol: ${dir.listFiles()?.size ?: 0}"
+        buildList()
+    }
+
+    // ---- Daftar gambar (hapus satu per satu) ----
+
+    private fun buildList() {
+        list.removeAllViews()
+        val d = resources.displayMetrics.density
+        val files = dir.listFiles()?.sortedBy { it.lastModified() }.orEmpty()
+        if (files.isEmpty()) {
+            list.addView(TextView(this).apply { text = "Belum ada gambar di preset ini." })
+            return
+        }
+        files.forEachIndexed { i, f ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
+            }
+            row.addView(ImageView(this).apply {
+                setImageBitmap(thumb(f))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setBackgroundColor(0x22000000)
+            }, LinearLayout.LayoutParams((72 * d).toInt(), (72 * d).toInt()))
+            row.addView(TextView(this).apply {
+                text = "Gambar ${i + 1}"; textSize = 16f
+                setPadding((16 * d).toInt(), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(Button(this).apply { text = "Hapus"; setOnClickListener { confirmDelete(f, i + 1) } })
+            list.addView(row)
+        }
+    }
+
+    // thumbnail kecil supaya hemat memori
+    private fun thumb(f: File): Bitmap? {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, o)
+        var s = 1
+        while (o.outWidth / (s * 2) >= 160 && o.outHeight / (s * 2) >= 160) s *= 2
+        return BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s })
+    }
+
+    private fun confirmDelete(f: File, no: Int) {
+        AlertDialog.Builder(this).setTitle("Hapus Gambar $no?")
+            .setPositiveButton("Hapus") { _, _ -> f.delete(); refresh() }
+            .setNegativeButton("Batal", null).show()
+    }
+
+    private fun confirmClear() {
+        AlertDialog.Builder(this).setTitle("Hapus semua gambar di preset ini?")
+            .setPositiveButton("Hapus") { _, _ -> dir.listFiles()?.forEach { it.delete() }; refresh() }
+            .setNegativeButton("Batal", null).show()
     }
 
     // ---- Preset ----
@@ -86,13 +143,6 @@ class MainActivity : Activity() {
             .setMessage("Semua gambar di dalamnya ikut terhapus.")
             .setPositiveButton("Hapus") { _, _ -> Presets.delete(this, a); refresh() }
             .setNegativeButton("Batal", null).show()
-    }
-
-    private fun start() {
-        val svc = ClickService.instance ?: return toast("Aktifkan Accessibility dulu")
-        if (dir.listFiles().isNullOrEmpty()) return toast("Preset ini belum punya gambar")
-        svc.startScan()
-        moveTaskToBack(true) // kembali ke aplikasi sebelumnya
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
