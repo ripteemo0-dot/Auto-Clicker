@@ -36,6 +36,7 @@ class CaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         OpenCVLoader.initLocal()
         handler = Handler(thread.looper)
     }
@@ -111,9 +112,12 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
+        instance = null
         handler.removeCallbacksAndMessages(null)
         display?.release(); reader?.close(); projection?.stop()
         thread.quitSafely()
         super.onDestroy()
     }
+
+    companion object { @Volatile var instance: CaptureService? = null }
 }
