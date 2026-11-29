@@ -110,7 +110,7 @@ class ClickService : AccessibilityService() {
             val w = gray.cols(); val h = gray.rows()
             var best = -1.0; var skipped = 0
             // shortcut: template dibaca ulang tiap scan, ganti cache jika daftar gambar banyak
-            for (f in File(filesDir, "templates").listFiles().orEmpty()) {
+            for (f in Presets.dir(this).listFiles().orEmpty()) {
                 val t = Imgcodecs.imread(f.path, Imgcodecs.IMREAD_GRAYSCALE)
                 if (t.empty() || t.cols() > w || t.rows() > h) { t.release(); skipped++; continue }
                 val r = Mat()
@@ -128,7 +128,7 @@ class ClickService : AccessibilityService() {
             val now = System.currentTimeMillis()
             if (now - lastNote > 1000) {
                 lastNote = now
-                note("Layar ${w}x$h | skor terbaik ${"%.2f".format(best)} (butuh ≥ $THRESHOLD)" +
+                note("[${Presets.active(this)}] Layar ${w}x$h | skor terbaik ${"%.2f".format(best)} (butuh ≥ $THRESHOLD)" +
                     if (skipped > 0) " | $skipped gambar dilewati (lebih besar dari layar)" else "")
             }
         } finally {
