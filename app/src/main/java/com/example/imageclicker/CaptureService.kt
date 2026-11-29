@@ -34,6 +34,8 @@ class CaptureService : Service() {
     private lateinit var handler: Handler
     private var lastClick = 0L
     private var lastNote = 0L
+    private var curW = 0
+    private var curH = 0
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -70,12 +72,11 @@ class CaptureService : Service() {
             override fun onStop() { stopSelf() }
         }, handler)
 
-        // Ukuran asli layar: jika beda, hasil tangkapan diskalakan dan gambar tidak cocok
-        val dm = DisplayMetrics()
-        getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(dm)
-        reader = ImageReader.newInstance(dm.widthPixels, dm.heightPixels, PixelFormat.RGBA_8888, 2)
+        val dm = realMetrics()
+        curW = dm.widthPixels; curH = dm.heightPixels
+        reader = ImageReader.newInstance(curW, curH, PixelFormat.RGBA_8888, 2)
         display = mp.createVirtualDisplay(
-            "scan", dm.widthPixels, dm.heightPixels, dm.densityDpi,
+            "scan", curW, curH, dm.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, null
         )
         projection = mp
@@ -83,11 +84,29 @@ class CaptureService : Service() {
         return START_NOT_STICKY
     }
 
+    // Ukuran asli layar saat ini (berubah saat layar diputar, mis. masuk ke game landscape)
+    @Suppress("DEPRECATION")
+    private fun realMetrics() = DisplayMetrics().also {
+        getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(it)
+    }
+
+    // Ukuran penangkap harus sama dengan layar, kalau tidak hasilnya diskalakan dan gambar tidak cocok
+    private fun resize(dm: DisplayMetrics) {
+        curW = dm.widthPixels; curH = dm.heightPixels
+        val old = reader
+        reader = ImageReader.newInstance(curW, curH, PixelFormat.RGBA_8888, 2)
+        display?.resize(curW, curH, dm.densityDpi)
+        display?.setSurface(reader!!.surface)
+        old?.close()
+    }
+
     private val loop = object : Runnable {
         override fun run() { scan(); handler.postDelayed(this, 500) }
     }
 
     private fun scan() {
+        val dm = realMetrics()
+        if (dm.widthPixels != curW || dm.heightPixels != curH) resize(dm)
         val img = reader?.acquireLatestImage() ?: return
         val w = img.width; val h = img.height
         val gray = Mat()
