@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
+        android:icon="@mipmap/ic_launcher"
         android:label="Image Clicker"
         android:theme="@android:style/Theme.Material.Light.DarkActionBar">
 
