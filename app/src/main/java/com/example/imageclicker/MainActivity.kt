@@ -24,24 +24,30 @@ class MainActivity : Activity() {
         fun btn(t: String, a: () -> Unit) = box.addView(Button(this).apply { text = t; setOnClickListener { a(); refresh() } })
 
         btn("1. Aktifkan Accessibility") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        btn("2. Tambah gambar tombol") {
-            startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 2)
-        }
+        btn("2. Tambah gambar tombol") { pick() }
         btn("3. Mulai") { start() }
         btn("Berhenti") { startService(Intent(this, CaptureService::class.java).setAction("stop")) }
         btn("Hapus semua gambar") { dir.listFiles()?.forEach { it.delete() } }
         setContentView(box)
 
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
-        if (intent.getBooleanExtra("start", false)) start() // dipicu tombol mengambang
+        handleExtras(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra("start", false)) start()
+        handleExtras(intent)
     }
 
-    override fun onResume() { super.onResume(); refresh() }
+    // dipicu tombol mengambang
+    private fun handleExtras(i: Intent) {
+        if (i.getBooleanExtra("start", false)) start()
+        if (i.getBooleanExtra("add", false)) pick()
+    }
+
+    private fun pick() = startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 2)
+
+    override fun onResume() { super.onResume(); ClickService.instance?.showOverlay(); refresh() }
 
     private fun refresh() {
         info.text = "Accessibility: ${if (ClickService.instance != null) "aktif" else "mati"}\n" +
