@@ -46,6 +46,8 @@ class ClickService : AccessibilityService() {
     private var job: ScheduledFuture<*>? = null
     @Volatile private var busy = false
     @Volatile private var lastClick = 0L
+    @Volatile private var shotAt = 0L
+    private var overlayLp: WindowManager.LayoutParams? = null
     private var lastNote = 0L
 
     override fun onServiceConnected() { instance = this; OpenCVLoader.initLocal(); showOverlay() }
@@ -65,22 +67,28 @@ class ClickService : AccessibilityService() {
 
     fun startScan() {
         if (job != null) return
+        busy = false // jangan mewarisi status macet dari sesi sebelumnya
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("scan", "Auto klik", NotificationManager.IMPORTANCE_LOW))
         job = exec.scheduleWithFixedDelay({ shot() }, 0, 500, TimeUnit.MILLISECONDS)
+        keepScreenOn(true)
         paintBubble()
     }
 
     fun stopScan() {
         job?.cancel(false); job = null
+        keepScreenOn(false)
         getSystemService(NotificationManager::class.java).cancel(1)
         paintBubble()
     }
 
     private fun shot() {
         try {
-            if (busy || System.currentTimeMillis() - lastClick < 2000) return // jeda agar tidak spam klik
-            busy = true
+            val now = System.currentTimeMillis()
+            // callback screenshot kadang tidak pernah datang (layar mati/terkunci); jangan macet selamanya
+            if (busy && now - shotAt > 5000) busy = false
+            if (busy || now - lastClick < 2000) return // jeda agar tidak spam klik
+            busy = true; shotAt = now
             takeScreenshot(Display.DEFAULT_DISPLAY, exec, object : TakeScreenshotCallback {
                 override fun onSuccess(r: ScreenshotResult) {
                     val hb = r.hardwareBuffer
@@ -89,17 +97,41 @@ class ClickService : AccessibilityService() {
                         val bmp = hw.copy(Bitmap.Config.ARGB_8888, false)
                         hw.recycle()
                         try { match(bmp) } finally { bmp.recycle() }
-                    } catch (e: Exception) {
-                        note("Error: ${e.message}")
+                    } catch (e: Throwable) {
+                        noteEvery("Error: ${e.message}")
                     } finally {
                         hb.close(); busy = false
                     }
                 }
-                override fun onFailure(code: Int) { busy = false }
+                override fun onFailure(code: Int) {
+                    busy = false
+                    noteEvery("Screenshot gagal, kode $code (${errName(code)})")
+                }
             })
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             busy = false // jangan sampai jadwal berhenti karena satu error
+            noteEvery("Error: ${e.message}")
         }
+    }
+
+    private fun errName(c: Int) = when (c) {
+        1 -> "kesalahan internal"; 2 -> "tanpa akses accessibility"; 3 -> "terlalu cepat"
+        4 -> "display salah"; 5 -> "window salah"; 6 -> "layar diproteksi"; else -> "tidak dikenal"
+    }
+
+    // notifikasi dibatasi 1 per detik
+    private fun noteEvery(text: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastNote > 1000) { lastNote = now; note(text) }
+    }
+
+    // layar tidak mati sendiri selama memindai (screenshot tidak bisa jalan saat layar mati)
+    private fun keepScreenOn(on: Boolean) {
+        val r = root ?: return
+        val p = overlayLp ?: return
+        val f = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        p.flags = if (on) p.flags or f else p.flags and f.inv()
+        try { getSystemService(WindowManager::class.java).updateViewLayout(r, p) } catch (_: Exception) {}
     }
 
     private fun match(bmp: Bitmap) {
@@ -190,6 +222,7 @@ class ClickService : AccessibilityService() {
         root?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
         root = null
         toggleBtn = null
+        overlayLp = null
     }
 
     // TYPE_ACCESSIBILITY_OVERLAY tidak butuh izin "tampil di atas aplikasi lain"
@@ -285,6 +318,8 @@ class ClickService : AccessibilityService() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.START; x = 0; y = 300 }
+        if (job != null) lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        overlayLp = lp
 
         var sx = 0; var sy = 0; var tx = 0f; var ty = 0f; var moved = false
         b.setOnTouchListener { _, e ->
