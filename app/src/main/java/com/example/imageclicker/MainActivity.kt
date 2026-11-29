@@ -2,18 +2,22 @@ package com.example.imageclicker
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 
 class MainActivity : Activity() {
-    private val dir get() = File(filesDir, "templates").apply { mkdirs() }
+    private val dir get() = Presets.dir(this) // folder gambar milik preset aktif
     private lateinit var info: TextView
 
     override fun onCreate(b: Bundle?) {
@@ -23,11 +27,14 @@ class MainActivity : Activity() {
         fun btn(t: String, a: () -> Unit) = box.addView(Button(this).apply { text = t; setOnClickListener { a(); refresh() } })
 
         btn("1. Aktifkan Accessibility") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        btn("2. Tambah gambar tombol") { pick() }
+        btn("2. Tambah gambar tombol (ke preset aktif)") { pick() }
         btn("3. Mulai") { start() }
         btn("Berhenti") { ClickService.instance?.stopScan() }
-        btn("Hapus semua gambar") { dir.listFiles()?.forEach { it.delete() } }
-        setContentView(box)
+        btn("Pilih preset") { choosePreset() }
+        btn("Preset baru") { newPreset() }
+        btn("Hapus preset ini") { removePreset() }
+        btn("Hapus semua gambar di preset ini") { dir.listFiles()?.forEach { it.delete() } }
+        setContentView(ScrollView(this).apply { addView(box) })
 
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
         handleExtras(intent)
@@ -49,12 +56,41 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         info.text = "Accessibility: ${if (ClickService.instance != null) "aktif" else "mati"}\n" +
+            "Preset aktif: ${Presets.active(this)}\n" +
             "Gambar tombol: ${dir.listFiles()?.size ?: 0}"
+    }
+
+    // ---- Preset ----
+
+    private fun choosePreset() {
+        val names = Presets.names(this).toTypedArray()
+        AlertDialog.Builder(this).setTitle("Pilih preset")
+            .setSingleChoiceItems(names, names.indexOf(Presets.active(this))) { d, i ->
+                Presets.setActive(this, names[i]); d.dismiss(); refresh()
+            }.show()
+    }
+
+    private fun newPreset() {
+        val et = EditText(this).apply { hint = "Nama preset"; inputType = InputType.TYPE_CLASS_TEXT; setSingleLine() }
+        AlertDialog.Builder(this).setTitle("Preset baru").setView(et)
+            .setPositiveButton("Buat") { _, _ ->
+                if (Presets.create(this, et.text.toString()) == null) toast("Nama tidak valid")
+                refresh()
+            }
+            .setNegativeButton("Batal", null).show()
+    }
+
+    private fun removePreset() {
+        val a = Presets.active(this)
+        AlertDialog.Builder(this).setTitle("Hapus preset \"$a\"?")
+            .setMessage("Semua gambar di dalamnya ikut terhapus.")
+            .setPositiveButton("Hapus") { _, _ -> Presets.delete(this, a); refresh() }
+            .setNegativeButton("Batal", null).show()
     }
 
     private fun start() {
         val svc = ClickService.instance ?: return toast("Aktifkan Accessibility dulu")
-        if (dir.listFiles().isNullOrEmpty()) return toast("Tambah gambar tombol dulu")
+        if (dir.listFiles().isNullOrEmpty()) return toast("Preset ini belum punya gambar")
         svc.startScan()
         moveTaskToBack(true) // kembali ke aplikasi sebelumnya
     }
