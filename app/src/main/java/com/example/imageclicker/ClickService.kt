@@ -20,6 +20,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.animation.OvershootInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.opencv.android.OpenCVLoader
@@ -37,6 +38,8 @@ import kotlin.math.abs
 class ClickService : AccessibilityService() {
     private var root: View? = null
     private var bubble: TextView? = null
+    private var toggleBtn: TextView? = null
+    private var toggleRunning: Boolean? = null
     private val exec = Executors.newSingleThreadScheduledExecutor()
     private var job: ScheduledFuture<*>? = null
     @Volatile private var busy = false
@@ -157,11 +160,34 @@ class ClickService : AccessibilityService() {
             shape = GradientDrawable.OVAL
             setColor(Color.parseColor(if (job != null) "#CC2E7D32" else "#CC3F51B5"))
         }
+        paintToggle()
+    }
+
+    // Tombol tunggal: ▶ biru (Mulai) <-> ■ merah (Berhenti), berganti dengan animasi putar + skala
+    private fun paintToggle() {
+        val t = toggleBtn ?: return
+        val running = job != null
+        if (toggleRunning == running) return
+        val first = toggleRunning == null
+        toggleRunning = running
+        fun apply() {
+            val r = job != null
+            t.text = if (r) "■" else "▶"
+            t.setTextColor(Color.parseColor(if (r) "#F44336" else "#2196F3"))
+        }
+        if (first) { apply(); return }
+        t.animate().scaleX(0f).scaleY(0f).rotation(90f).alpha(0f).setDuration(120).withEndAction {
+            apply()
+            t.rotation = -90f
+            t.animate().scaleX(1f).scaleY(1f).rotation(0f).alpha(1f)
+                .setDuration(180).setInterpolator(OvershootInterpolator()).start()
+        }.start()
     }
 
     fun hideOverlay() {
         root?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
         root = null
+        toggleBtn = null
     }
 
     // TYPE_ACCESSIBILITY_OVERLAY tidak butuh izin "tampil di atas aplikasi lain"
@@ -171,6 +197,7 @@ class ClickService : AccessibilityService() {
         val wm = getSystemService(WindowManager::class.java)
         val d = resources.displayMetrics.density
         val size = (44 * d).toInt()
+        toggleRunning = null
 
         fun open(extra: String? = null) = startActivity(
             Intent(this, MainActivity::class.java)
@@ -190,8 +217,14 @@ class ClickService : AccessibilityService() {
                 setOnClickListener { panel.visibility = View.GONE; action() }
             }, LinearLayout.LayoutParams(size, size))
         }
-        item("▶", "#2196F3") { startScan() }                       // mulai
-        item("■", "#F44336") { stopScan() }                        // berhenti
+        // satu tombol Mulai/Berhenti; panel tetap terbuka supaya animasinya terlihat
+        val tg = TextView(ctx).apply {
+            textSize = 22f; gravity = Gravity.CENTER
+            setOnClickListener { if (job != null) stopScan() else startScan() }
+        }
+        panel.addView(tg, LinearLayout.LayoutParams(size, size))
+        toggleBtn = tg
+        paintToggle()
         item("＋", "#4CAF50") { open("add") }                       // tambah gambar tombol
         item("⚙", "#FFC107") { open() }                            // buka aplikasi
         item("✕", "#BDBDBD") { stopScan(); hideOverlay() }         // tutup tombol
