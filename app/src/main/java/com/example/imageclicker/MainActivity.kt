@@ -33,6 +33,12 @@ class MainActivity : Activity() {
         setContentView(box)
 
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+        if (intent.getBooleanExtra("start", false)) start() // dipicu tombol mengambang
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("start", false)) start()
     }
 
     override fun onResume() { super.onResume(); refresh() }
@@ -53,9 +59,12 @@ class MainActivity : Activity() {
     @Deprecated("pakai API lama agar tanpa dependensi AndroidX")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         if (res != RESULT_OK || data == null) return
-        if (req == 1) startForegroundService(
-            Intent(this, CaptureService::class.java).putExtra("code", res).putExtra("data", data)
-        )
+        if (req == 1) {
+            startForegroundService(
+                Intent(this, CaptureService::class.java).putExtra("code", res).putExtra("data", data)
+            )
+            moveTaskToBack(true) // kembali ke aplikasi sebelumnya
+        }
         if (req == 2) contentResolver.openInputStream(data.data!!)!!.use { i ->
             File(dir, "${System.currentTimeMillis()}.png").outputStream().use { i.copyTo(it) }
         }
