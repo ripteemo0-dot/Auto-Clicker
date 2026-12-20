@@ -152,17 +152,18 @@ class ClickService : AccessibilityService() {
         val gray = if (ds < 1.0) Mat().also { Imgproc.resize(full, it, Size(), ds, ds, Imgproc.INTER_AREA); full.release() } else full
         try {
             val w = gray.cols(); val h = gray.rows()
-            var best = -1.0; var bestScale = 0.0; var skipped = 0
-            for (f in Presets.dir(this).listFiles().orEmpty()) {
+            val scores = ArrayList<String>(); var skipped = 0
+            for ((i, f) in Presets.files(this).withIndex()) {
                 val t0 = Imgcodecs.imread(f.path, Imgcodecs.IMREAD_GRAYSCALE)
                 if (t0.empty()) { t0.release(); skipped++; continue }
-                val cached = goodScale[f.name]
-                val order = if (cached != null) listOf(cached) + scales.filter { it != cached } else scales.toList()
-                var tried = false; var hit = false
-                for (sc in order) {
+                val thr = Presets.threshold(this, f) // kecocokan minimal gambar ini
+                var tBest = -1.0; var tScale = 0.0; var tried = false
+
+                // true = cocok pada skala ini dan sudah diklik
+                fun probe(sc: Double): Boolean {
                     val k = sc * ds
                     val tw = (t0.cols() * k).roundToInt(); val th = (t0.rows() * k).roundToInt()
-                    if (tw < 12 || th < 12 || tw > w || th > h) continue
+                    if (tw < 12 || th < 12 || tw > w || th > h) return false
                     tried = true
                     val t = Mat()
                     Imgproc.resize(t0, t, Size(tw.toDouble(), th.toDouble()), 0.0, 0.0,
@@ -171,24 +172,33 @@ class ClickService : AccessibilityService() {
                     Imgproc.matchTemplate(gray, t, r, Imgproc.TM_CCOEFF_NORMED)
                     val mm = Core.minMaxLoc(r)
                     r.release(); t.release()
-                    if (mm.maxVal > best) { best = mm.maxVal; bestScale = sc }
-                    if (mm.maxVal >= THRESHOLD) {
-                        goodScale[f.name] = sc
-                        tap(((mm.maxLoc.x + tw / 2.0) / ds).toFloat(), ((mm.maxLoc.y + th / 2.0) / ds).toFloat())
-                        lastClick = System.currentTimeMillis()
-                        hit = true; break
-                    }
+                    if (mm.maxVal > tBest) { tBest = mm.maxVal; tScale = sc }
+                    if (mm.maxVal < thr) return false
+                    goodScale[f.path] = sc
+                    tap(((mm.maxLoc.x + tw / 2.0) / ds).toFloat(), ((mm.maxLoc.y + th / 2.0) / ds).toFloat())
+                    lastClick = System.currentTimeMillis()
+                    return true
+                }
+
+                val cached = goodScale[f.path]
+                val order = if (cached != null) listOf(cached) + scales.filter { it != cached } else scales.toList()
+                var hit = order.any { probe(it) }
+                // hampir cocok: perhalus skala di sekitar skala terbaik (tulisan tipis sangat peka terhadap skala)
+                if (!hit && tBest >= 0.5) {
+                    val c = tScale
+                    hit = doubleArrayOf(0.94, 0.96, 0.98, 1.02, 1.04, 1.06).any { probe(c * it) }
                 }
                 t0.release()
-                if (!tried) skipped++
+                if (!tried) { skipped++; scores.add("G${i + 1} –") }
+                else scores.add("G${i + 1} ${"%.2f".format(tBest)}/${"%.2f".format(thr)}")
                 if (hit) break
             }
             val now = System.currentTimeMillis()
             if (now - lastNote > 1000) {
                 lastNote = now
-                note("[${Presets.active(this)}] Layar ${(w / ds).roundToInt()}x${(h / ds).roundToInt()} | skor terbaik ${"%.2f".format(best)}" +
-                    " (skala ${"%.1f".format(bestScale)}, butuh ≥ $THRESHOLD)" +
-                    if (skipped > 0) " | $skipped gambar tidak bisa dipakai" else "")
+                note("[${Presets.active(this)}] Layar ${(w / ds).roundToInt()}x${(h / ds).roundToInt()}\n" +
+                    "Skor/minimal: ${scores.joinToString(" | ")}" +
+                    if (skipped > 0) "\n$skipped gambar tidak bisa dipakai" else "")
             }
         } finally {
             gray.release()
