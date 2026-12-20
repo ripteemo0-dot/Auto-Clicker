@@ -45,5 +45,15 @@ object Presets {
         return n
     }
 
+    // urutan tetap (lama -> baru), dipakai daftar di aplikasi dan skor di notifikasi: Gambar 1, 2, ...
+    fun files(c: Context): List<File> =
+        dir(c).listFiles()?.sortedWith(compareBy({ it.lastModified() }, { it.name })).orEmpty()
+
+    // kecocokan minimal per gambar (0.50..0.95); gambar berupa tulisan biasanya perlu lebih longgar
+    private fun thrKey(f: File) = "thr:${f.parentFile?.name}/${f.name}"
+    fun threshold(c: Context, f: File): Double =
+        prefs(c).getFloat(thrKey(f), ClickService.THRESHOLD.toFloat()).toDouble()
+    fun setThreshold(c: Context, f: File, v: Float) = prefs(c).edit().putFloat(thrKey(f), v).apply()
+
     fun delete(c: Context, name: String) { File(root(c), name).deleteRecursively() }
 }
