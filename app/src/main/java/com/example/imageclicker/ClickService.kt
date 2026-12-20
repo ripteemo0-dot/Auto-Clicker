@@ -28,7 +28,9 @@ import android.widget.TextView
 import org.opencv.android.OpenCVLoader
 import org.opencv.android.Utils
 import org.opencv.core.Core
+import kotlin.math.roundToInt
 import org.opencv.core.Mat
+import org.opencv.core.Size
 import org.opencv.imgcodecs.Imgcodecs
 import org.opencv.imgproc.Imgproc
 import java.io.File
@@ -134,36 +136,59 @@ class ClickService : AccessibilityService() {
         try { getSystemService(WindowManager::class.java).updateViewLayout(r, p) } catch (_: Exception) {}
     }
 
+    // Template dicocokkan di beberapa skala: gambar yang diambil dari HP lain (resolusi berbeda)
+    // tetap cocok. Skala yang pernah berhasil dicoba lebih dulu supaya cepat.
+    private val scales = doubleArrayOf(1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 1.1, 1.25, 1.5, 1.75, 2.0)
+    private val goodScale = HashMap<String, Double>()
+
     private fun match(bmp: Bitmap) {
         val rgba = Mat()
         Utils.bitmapToMat(bmp, rgba)
-        val gray = Mat()
-        Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+        val full = Mat()
+        Imgproc.cvtColor(rgba, full, Imgproc.COLOR_RGBA2GRAY)
         rgba.release()
+        // layar besar dikecilkan setengah agar pemindaian cepat; koordinat klik dikalikan balik
+        val ds = if (full.cols() > 800) 0.5 else 1.0
+        val gray = if (ds < 1.0) Mat().also { Imgproc.resize(full, it, Size(), ds, ds, Imgproc.INTER_AREA); full.release() } else full
         try {
             val w = gray.cols(); val h = gray.rows()
-            var best = -1.0; var skipped = 0
-            // shortcut: template dibaca ulang tiap scan, ganti cache jika daftar gambar banyak
+            var best = -1.0; var bestScale = 0.0; var skipped = 0
             for (f in Presets.dir(this).listFiles().orEmpty()) {
-                val t = Imgcodecs.imread(f.path, Imgcodecs.IMREAD_GRAYSCALE)
-                if (t.empty() || t.cols() > w || t.rows() > h) { t.release(); skipped++; continue }
-                val r = Mat()
-                Imgproc.matchTemplate(gray, t, r, Imgproc.TM_CCOEFF_NORMED)
-                val mm = Core.minMaxLoc(r)
-                best = maxOf(best, mm.maxVal)
-                val hit = mm.maxVal >= THRESHOLD
-                if (hit) {
-                    tap((mm.maxLoc.x + t.cols() / 2).toFloat(), (mm.maxLoc.y + t.rows() / 2).toFloat())
-                    lastClick = System.currentTimeMillis()
+                val t0 = Imgcodecs.imread(f.path, Imgcodecs.IMREAD_GRAYSCALE)
+                if (t0.empty()) { t0.release(); skipped++; continue }
+                val cached = goodScale[f.name]
+                val order = if (cached != null) listOf(cached) + scales.filter { it != cached } else scales.toList()
+                var tried = false; var hit = false
+                for (sc in order) {
+                    val k = sc * ds
+                    val tw = (t0.cols() * k).roundToInt(); val th = (t0.rows() * k).roundToInt()
+                    if (tw < 12 || th < 12 || tw > w || th > h) continue
+                    tried = true
+                    val t = Mat()
+                    Imgproc.resize(t0, t, Size(tw.toDouble(), th.toDouble()), 0.0, 0.0,
+                        if (k < 1.0) Imgproc.INTER_AREA else Imgproc.INTER_LINEAR)
+                    val r = Mat()
+                    Imgproc.matchTemplate(gray, t, r, Imgproc.TM_CCOEFF_NORMED)
+                    val mm = Core.minMaxLoc(r)
+                    r.release(); t.release()
+                    if (mm.maxVal > best) { best = mm.maxVal; bestScale = sc }
+                    if (mm.maxVal >= THRESHOLD) {
+                        goodScale[f.name] = sc
+                        tap(((mm.maxLoc.x + tw / 2.0) / ds).toFloat(), ((mm.maxLoc.y + th / 2.0) / ds).toFloat())
+                        lastClick = System.currentTimeMillis()
+                        hit = true; break
+                    }
                 }
-                r.release(); t.release()
+                t0.release()
+                if (!tried) skipped++
                 if (hit) break
             }
             val now = System.currentTimeMillis()
             if (now - lastNote > 1000) {
                 lastNote = now
-                note("[${Presets.active(this)}] Layar ${w}x$h | skor terbaik ${"%.2f".format(best)} (butuh ≥ $THRESHOLD)" +
-                    if (skipped > 0) " | $skipped gambar dilewati (lebih besar dari layar)" else "")
+                note("[${Presets.active(this)}] Layar ${(w / ds).roundToInt()}x${(h / ds).roundToInt()} | skor terbaik ${"%.2f".format(best)}" +
+                    " (skala ${"%.1f".format(bestScale)}, butuh ≥ $THRESHOLD)" +
+                    if (skipped > 0) " | $skipped gambar tidak bisa dipakai" else "")
             }
         } finally {
             gray.release()
