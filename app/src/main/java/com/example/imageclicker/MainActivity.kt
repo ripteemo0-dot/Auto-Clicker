@@ -16,9 +16,11 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
+import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
     private val dir get() = Presets.dir(this) // folder gambar milik preset aktif
@@ -71,16 +73,19 @@ class MainActivity : Activity() {
     private fun buildList() {
         list.removeAllViews()
         val d = resources.displayMetrics.density
-        val files = dir.listFiles()?.sortedBy { it.lastModified() }.orEmpty()
+        val files = Presets.files(this)
         if (files.isEmpty()) {
             list.addView(TextView(this).apply { text = "Belum ada gambar di preset ini." })
             return
         }
         files.forEachIndexed { i, f ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
+            }
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
             }
             row.addView(ImageView(this).apply {
                 setImageBitmap(thumb(f))
@@ -92,9 +97,29 @@ class MainActivity : Activity() {
                 setPadding((16 * d).toInt(), 0, 0, 0)
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(Button(this).apply { text = "Hapus"; setOnClickListener { confirmDelete(f, i + 1) } })
-            list.addView(row)
+            item.addView(row)
+
+            // kecocokan minimal per gambar: tulisan (mis. Skip) biasanya perlu lebih longgar
+            val pct = (Presets.threshold(this, f) * 100).roundToInt().coerceIn(50, 95)
+            val lbl = TextView(this).apply { textSize = 13f; text = thrText(pct) }
+            val bar = SeekBar(this).apply {
+                max = 45 // 50%..95%
+                progress = pct - 50
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                        lbl.text = thrText(p + 50)
+                        if (fromUser) Presets.setThreshold(this@MainActivity, f, (p + 50) / 100f)
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar?) {}
+                    override fun onStopTrackingTouch(s: SeekBar?) {}
+                })
+            }
+            item.addView(lbl); item.addView(bar)
+            list.addView(item)
         }
     }
+
+    private fun thrText(p: Int) = "Kecocokan minimal $p% (lebih rendah = lebih longgar)"
 
     // thumbnail kecil supaya hemat memori
     private fun thumb(f: File): Bitmap? {
