@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -114,7 +115,12 @@ class MainActivity : Activity() {
                     override fun onStopTrackingTouch(s: SeekBar?) {}
                 })
             }
-            item.addView(lbl); item.addView(bar)
+            val cb = CheckBox(this).apply {
+                text = "Cocokkan warna (bedakan tombol serupa beda warna)"; textSize = 13f
+                isChecked = Presets.colorMatch(this@MainActivity, f)
+                setOnCheckedChangeListener { _, on -> Presets.setColorMatch(this@MainActivity, f, on) }
+            }
+            item.addView(lbl); item.addView(bar); item.addView(cb)
             list.addView(item)
         }
     }
