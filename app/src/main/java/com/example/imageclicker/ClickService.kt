@@ -148,6 +148,19 @@ class ClickService : AccessibilityService() {
     private var globalScale: Double? = null      // skala dari klik terakhir; dipakai gambar yang belum punya skala sendiri
     @Volatile private var lastClickPath: String? = null
     private var scanNo = 0
+    @Volatile private var lastClickInfo = ""
+    private var pendPath: String? = null; private var pendX = 0f; private var pendY = 0f; private var pendAt = 0L
+
+    // Kecocokan yang belum sangat kuat harus terlihat dua pemindaian berturut-turut di tempat yang sama
+    // sebelum diklik: membuang kecocokan sesaat (animasi/transisi) dan elemen yang sedang bergerak.
+    private fun confirmed(path: String, x: Float, y: Float): Boolean {
+        val now = System.currentTimeMillis()
+        if (pendPath == path && now - pendAt < 1200 && abs(pendX - x) <= 12f && abs(pendY - y) <= 12f) {
+            pendPath = null; return true
+        }
+        pendPath = path; pendX = x; pendY = y; pendAt = now
+        return false
+    }
 
     // Bandingkan warna piksel berwarna milik template dengan piksel di lokasi yang sama pada layar.
     // Tulisan putih dan latar abu-abu tidak ikut dihitung, jadi hanya warna tombolnya yang menentukan.
@@ -197,8 +210,11 @@ class ClickService : AccessibilityService() {
                 val thr = Presets.threshold(this, f) // kecocokan minimal gambar ini
                 val t0c = if (Presets.colorMatch(this, f)) Imgcodecs.imread(f.path, Imgcodecs.IMREAD_COLOR) else null
                 var tBest = -1.0; var tScale = 0.0; var tried = false; var tRej = false
+                var clicked = false; var waiting = false
+                val cached = goodScale[f.path]
+                val ref = cached ?: globalScale // skala acuan
 
-                // true = cocok pada skala ini dan sudah diklik
+                // true = kandidat sudah ditangani pada skala ini (diklik, atau menunggu konfirmasi)
                 fun probe(sc: Double): Boolean {
                     val k = sc * ds
                     val tw = (t0.cols() * k).roundToInt(); val th = (t0.rows() * k).roundToInt()
@@ -211,12 +227,14 @@ class ClickService : AccessibilityService() {
                     Imgproc.matchTemplate(gray, t, r, Imgproc.TM_CCOEFF_NORMED)
                     var mm = Core.minMaxLoc(r)
                     if (mm.maxVal > tBest) { tBest = mm.maxVal; tScale = sc }
+                    // skala yang jauh dari skala acuan mencurigakan: butuh skor lebih tinggi
+                    val need = if (ref != null && abs(sc / ref - 1.0) > 0.12) maxOf(thr, 0.88) else thr
                     // periksa beberapa puncak: kalau warnanya salah, buang lalu cari puncak berikutnya
-                    var ok = false; var cx = 0; var cy = 0; var tries = 0
-                    while (!ok && mm.maxVal >= thr && tries < 4) {
+                    var ok = false; var cx = 0; var cy = 0; var cs = 0.0; var tries = 0
+                    while (!ok && mm.maxVal >= need && tries < 4) {
                         val x = mm.maxLoc.x.toInt(); val y = mm.maxLoc.y.toInt()
                         if (t0c == null || t0c.empty() || colorOk(color(), t0c, x, y, tw, th)) {
-                            ok = true; cx = x; cy = y
+                            ok = true; cx = x; cy = y; cs = mm.maxVal
                         } else {
                             tRej = true
                             Imgproc.rectangle(r, Point((x - tw / 2).toDouble(), (y - th / 2).toDouble()),
@@ -226,16 +244,20 @@ class ClickService : AccessibilityService() {
                     }
                     r.release(); t.release()
                     if (!ok) return false
+                    val gx = ((cx + tw / 2.0) / ds).toFloat(); val gy = ((cy + th / 2.0) / ds).toFloat()
+                    // kecocokan yang belum sangat kuat (< 0.90) harus terlihat dua kali berturut-turut
+                    if (cs < maxOf(0.90, thr) && !confirmed(f.path, gx, gy)) { waiting = true; return true }
                     goodScale[f.path] = sc; globalScale = sc; lastClickPath = f.path
-                    tap(((cx + tw / 2.0) / ds).toFloat(), ((cy + th / 2.0) / ds).toFloat())
+                    tap(gx, gy)
                     lastClick = System.currentTimeMillis()
+                    lastClickInfo = "G${i + 1} skor ${"%.2f".format(cs)} skala ${"%.2f".format(sc)}"
+                    clicked = true
                     return true
                 }
 
                 // Pemindaian cepat: hanya skala yang sudah diketahui (milik gambar ini, atau dari klik terakhir).
                 // Skala lain digeledah bergiliran supaya ringan; sebelum ada skala yang diketahui, semua dicoba.
-                val cached = goodScale[f.path]
-                val known = cached ?: globalScale
+                val known = ref
                 val sweep = known == null || (scanNo + i) % (if (cached == null) 4 else 16) == 0
                 val order = if (known == null) scales.toList()
                     else if (!sweep) listOf(known)
@@ -248,14 +270,16 @@ class ClickService : AccessibilityService() {
                 }
                 t0.release(); t0c?.release()
                 if (!tried) { skipped++; scores.add("G${i + 1} –") }
-                else scores.add("G${i + 1} ${"%.2f".format(tBest)}/${"%.2f".format(thr)}" + if (tRej) " (warna beda)" else "")
-                if (hit) break
+                else scores.add("G${i + 1} ${"%.2f".format(tBest)}/${"%.2f".format(thr)}" +
+                    (if (tRej) " (warna beda)" else "") + (if (waiting) " (konfirmasi)" else ""))
+                if (clicked) break
             }
             val now = System.currentTimeMillis()
             if (now - lastNote > 1000) {
                 lastNote = now
                 note("[${Presets.active(this)}] Layar ${(w / ds).roundToInt()}x${(h / ds).roundToInt()}\n" +
                     "Skor/minimal: ${scores.joinToString(" | ")}" +
+                    (if (lastClickInfo.isNotEmpty()) "\nKlik terakhir: $lastClickInfo" else "") +
                     if (skipped > 0) "\n$skipped gambar tidak bisa dipakai" else "")
             }
         } finally {
