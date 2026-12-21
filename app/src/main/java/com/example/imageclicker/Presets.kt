@@ -55,5 +55,10 @@ object Presets {
         prefs(c).getFloat(thrKey(f), ClickService.THRESHOLD.toFloat()).toDouble()
     fun setThreshold(c: Context, f: File, v: Float) = prefs(c).edit().putFloat(thrKey(f), v).apply()
 
+    // cek warna per gambar: membedakan tombol serupa yang warnanya beda (mis. Close biru vs merah)
+    private fun colKey(f: File) = "col:${f.parentFile?.name}/${f.name}"
+    fun colorMatch(c: Context, f: File): Boolean = prefs(c).getBoolean(colKey(f), false)
+    fun setColorMatch(c: Context, f: File, v: Boolean) = prefs(c).edit().putBoolean(colKey(f), v).apply()
+
     fun delete(c: Context, name: String) { File(root(c), name).deleteRecursively() }
 }
