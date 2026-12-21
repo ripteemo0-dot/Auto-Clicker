@@ -49,10 +49,10 @@ object Presets {
     fun files(c: Context): List<File> =
         dir(c).listFiles()?.sortedWith(compareBy({ it.lastModified() }, { it.name })).orEmpty()
 
-    // kecocokan minimal per gambar (0.50..0.95); gambar berupa tulisan biasanya perlu lebih longgar
+    // kecocokan minimal per gambar (0.70..0.95); gambar berupa tulisan biasanya perlu lebih longgar
     private fun thrKey(f: File) = "thr:${f.parentFile?.name}/${f.name}"
     fun threshold(c: Context, f: File): Double =
-        prefs(c).getFloat(thrKey(f), ClickService.THRESHOLD.toFloat()).toDouble()
+        maxOf(prefs(c).getFloat(thrKey(f), ClickService.THRESHOLD.toFloat()).toDouble(), ClickService.MIN_THRESHOLD)
     fun setThreshold(c: Context, f: File, v: Float) = prefs(c).edit().putFloat(thrKey(f), v).apply()
 
     // cek warna per gambar: membedakan tombol serupa yang warnanya beda (mis. Close biru vs merah)
