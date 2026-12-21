@@ -149,16 +149,18 @@ class ClickService : AccessibilityService() {
     @Volatile private var lastClickPath: String? = null
     private var scanNo = 0
     @Volatile private var lastClickInfo = ""
-    private var pendPath: String? = null; private var pendX = 0f; private var pendY = 0f; private var pendAt = 0L
+    private class Pend(val x: Float, val y: Float, val at: Long)
+    private val pend = HashMap<String, Pend>() // satu slot per gambar, supaya gambar lain tidak saling menimpa
 
     // Kecocokan yang belum sangat kuat harus terlihat dua pemindaian berturut-turut di tempat yang sama
     // sebelum diklik: membuang kecocokan sesaat (animasi/transisi) dan elemen yang sedang bergerak.
     private fun confirmed(path: String, x: Float, y: Float): Boolean {
         val now = System.currentTimeMillis()
-        if (pendPath == path && now - pendAt < 1200 && abs(pendX - x) <= 12f && abs(pendY - y) <= 12f) {
-            pendPath = null; return true
+        val p = pend[path]
+        if (p != null && now - p.at < 1200 && abs(p.x - x) <= 12f && abs(p.y - y) <= 12f) {
+            pend.remove(path); return true
         }
-        pendPath = path; pendX = x; pendY = y; pendAt = now
+        pend[path] = Pend(x, y, now)
         return false
     }
 
@@ -462,6 +464,7 @@ class ClickService : AccessibilityService() {
     companion object {
         @Volatile var instance: ClickService? = null
         const val THRESHOLD = 0.80
+        const val MIN_THRESHOLD = 0.70 // di bawah ini skor 'kebetulan' pada layar game (0.5-0.65) ikut lolos
         const val COLOR_TOL = 100.0 // jarak warna maksimum (skala 0..441); biru vs merah ~250
     }
 }
