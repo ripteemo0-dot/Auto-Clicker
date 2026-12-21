@@ -76,7 +76,7 @@ class ClickService : AccessibilityService() {
         busy = false // jangan mewarisi status macet dari sesi sebelumnya
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("scan", "Auto klik", NotificationManager.IMPORTANCE_LOW))
-        job = exec.scheduleWithFixedDelay({ shot() }, 0, 500, TimeUnit.MILLISECONDS)
+        job = exec.scheduleWithFixedDelay({ shot() }, 0, 100, TimeUnit.MILLISECONDS)
         keepScreenOn(true)
         paintBubble()
     }
@@ -93,7 +93,8 @@ class ClickService : AccessibilityService() {
             val now = System.currentTimeMillis()
             // callback screenshot kadang tidak pernah datang (layar mati/terkunci); jangan macet selamanya
             if (busy && now - shotAt > 5000) busy = false
-            if (busy || now - lastClick < 2000) return // jeda agar tidak spam klik
+            // 350 ms: Android membatasi 3 screenshot per detik; 500 ms jeda umum setelah klik (gambar yang sama: 2 detik)
+            if (busy || now - lastClick < 500 || now - shotAt < 350) return
             busy = true; shotAt = now
             takeScreenshot(Display.DEFAULT_DISPLAY, exec, object : TakeScreenshotCallback {
                 override fun onSuccess(r: ScreenshotResult) {
@@ -144,6 +145,9 @@ class ClickService : AccessibilityService() {
     // tetap cocok. Skala yang pernah berhasil dicoba lebih dulu supaya cepat.
     private val scales = doubleArrayOf(1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 1.1, 1.25, 1.5, 1.75, 2.0)
     private val goodScale = HashMap<String, Double>()
+    private var globalScale: Double? = null      // skala dari klik terakhir; dipakai gambar yang belum punya skala sendiri
+    @Volatile private var lastClickPath: String? = null
+    private var scanNo = 0
 
     // Bandingkan warna piksel berwarna milik template dengan piksel di lokasi yang sama pada layar.
     // Tulisan putih dan latar abu-abu tidak ikut dihitung, jadi hanya warna tombolnya yang menentukan.
@@ -184,7 +188,10 @@ class ClickService : AccessibilityService() {
         try {
             val w = gray.cols(); val h = gray.rows()
             val scores = ArrayList<String>(); var skipped = 0
+            scanNo++
             for ((i, f) in Presets.files(this).withIndex()) {
+                // gambar yang baru diklik diberi jeda agar tidak terklik dua kali; gambar lain boleh langsung
+                if (f.path == lastClickPath && System.currentTimeMillis() - lastClick < 2000) { scores.add("G${i + 1} jeda"); continue }
                 val t0 = Imgcodecs.imread(f.path, Imgcodecs.IMREAD_GRAYSCALE)
                 if (t0.empty()) { t0.release(); skipped++; continue }
                 val thr = Presets.threshold(this, f) // kecocokan minimal gambar ini
@@ -219,17 +226,23 @@ class ClickService : AccessibilityService() {
                     }
                     r.release(); t.release()
                     if (!ok) return false
-                    goodScale[f.path] = sc
+                    goodScale[f.path] = sc; globalScale = sc; lastClickPath = f.path
                     tap(((cx + tw / 2.0) / ds).toFloat(), ((cy + th / 2.0) / ds).toFloat())
                     lastClick = System.currentTimeMillis()
                     return true
                 }
 
+                // Pemindaian cepat: hanya skala yang sudah diketahui (milik gambar ini, atau dari klik terakhir).
+                // Skala lain digeledah bergiliran supaya ringan; sebelum ada skala yang diketahui, semua dicoba.
                 val cached = goodScale[f.path]
-                val order = if (cached != null) listOf(cached) + scales.filter { it != cached } else scales.toList()
+                val known = cached ?: globalScale
+                val sweep = known == null || (scanNo + i) % (if (cached == null) 4 else 16) == 0
+                val order = if (known == null) scales.toList()
+                    else if (!sweep) listOf(known)
+                    else listOf(known) + scales.filter { it != known }
                 var hit = order.any { probe(it) }
                 // hampir cocok: perhalus skala di sekitar skala terbaik (tulisan tipis sangat peka terhadap skala)
-                if (!hit && tBest >= 0.5) {
+                if (!hit && tBest >= thr - 0.15) {
                     val c = tScale
                     hit = doubleArrayOf(0.94, 0.96, 0.98, 1.02, 1.04, 1.06).any { probe(c * it) }
                 }
