@@ -101,15 +101,15 @@ class MainActivity : Activity() {
             item.addView(row)
 
             // kecocokan minimal per gambar: tulisan (mis. Skip) biasanya perlu lebih longgar
-            val pct = (Presets.threshold(this, f) * 100).roundToInt().coerceIn(50, 95)
+            val pct = (Presets.threshold(this, f) * 100).roundToInt().coerceIn(70, 95)
             val lbl = TextView(this).apply { textSize = 13f; text = thrText(pct) }
             val bar = SeekBar(this).apply {
-                max = 45 // 50%..95%
-                progress = pct - 50
+                max = 25 // 70%..95%
+                progress = pct - 70
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                        lbl.text = thrText(p + 50)
-                        if (fromUser) Presets.setThreshold(this@MainActivity, f, (p + 50) / 100f)
+                        lbl.text = thrText(p + 70)
+                        if (fromUser) Presets.setThreshold(this@MainActivity, f, (p + 70) / 100f)
                     }
                     override fun onStartTrackingTouch(s: SeekBar?) {}
                     override fun onStopTrackingTouch(s: SeekBar?) {}
