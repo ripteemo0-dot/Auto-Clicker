@@ -29,7 +29,11 @@ import org.opencv.android.OpenCVLoader
 import org.opencv.android.Utils
 import org.opencv.core.Core
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import org.opencv.core.Mat
+import org.opencv.core.Point
+import org.opencv.core.Rect
+import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.imgcodecs.Imgcodecs
 import org.opencv.imgproc.Imgproc
@@ -141,15 +145,42 @@ class ClickService : AccessibilityService() {
     private val scales = doubleArrayOf(1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 1.1, 1.25, 1.5, 1.75, 2.0)
     private val goodScale = HashMap<String, Double>()
 
+    // Bandingkan warna piksel berwarna milik template dengan piksel di lokasi yang sama pada layar.
+    // Tulisan putih dan latar abu-abu tidak ikut dihitung, jadi hanya warna tombolnya yang menentukan.
+    private fun colorOk(screen: Mat, tplBgr: Mat, x: Int, y: Int, tw: Int, th: Int): Boolean {
+        val tc = Mat()
+        Imgproc.resize(tplBgr, tc, Size(tw.toDouble(), th.toDouble()), 0.0, 0.0,
+            if (tw < tplBgr.cols()) Imgproc.INTER_AREA else Imgproc.INTER_LINEAR)
+        val hsv = Mat(); val mask = Mat()
+        val patch = screen.submat(Rect(x, y, tw, th))
+        try {
+            Imgproc.cvtColor(tc, hsv, Imgproc.COLOR_BGR2HSV)
+            Core.inRange(hsv, Scalar(0.0, 70.0, 50.0), Scalar(179.0, 255.0, 255.0), mask)
+            if (Core.countNonZero(mask) < 20) return true // template nyaris tanpa warna: tidak ada yang dibandingkan
+            val a = Core.mean(patch, mask).`val`; val b = Core.mean(tc, mask).`val`
+            var sum = 0.0
+            for (i in 0..2) { val d = a[i] - b[i]; sum += d * d }
+            return sqrt(sum) <= COLOR_TOL
+        } finally {
+            patch.release(); mask.release(); hsv.release(); tc.release()
+        }
+    }
+
     private fun match(bmp: Bitmap) {
         val rgba = Mat()
         Utils.bitmapToMat(bmp, rgba)
         val full = Mat()
         Imgproc.cvtColor(rgba, full, Imgproc.COLOR_RGBA2GRAY)
-        rgba.release()
         // layar besar dikecilkan setengah agar pemindaian cepat; koordinat klik dikalikan balik
         val ds = if (full.cols() > 800) 0.5 else 1.0
         val gray = if (ds < 1.0) Mat().also { Imgproc.resize(full, it, Size(), ds, ds, Imgproc.INTER_AREA); full.release() } else full
+        // salinan warna (BGR) seukuran gray, baru dibuat kalau ada gambar yang memakai cek warna
+        var colorMat: Mat? = null
+        fun color(): Mat = colorMat ?: run {
+            val bgr = Mat(); Imgproc.cvtColor(rgba, bgr, Imgproc.COLOR_RGBA2BGR)
+            val out = if (ds < 1.0) Mat().also { Imgproc.resize(bgr, it, Size(), ds, ds, Imgproc.INTER_AREA); bgr.release() } else bgr
+            colorMat = out; out
+        }
         try {
             val w = gray.cols(); val h = gray.rows()
             val scores = ArrayList<String>(); var skipped = 0
@@ -157,7 +188,8 @@ class ClickService : AccessibilityService() {
                 val t0 = Imgcodecs.imread(f.path, Imgcodecs.IMREAD_GRAYSCALE)
                 if (t0.empty()) { t0.release(); skipped++; continue }
                 val thr = Presets.threshold(this, f) // kecocokan minimal gambar ini
-                var tBest = -1.0; var tScale = 0.0; var tried = false
+                val t0c = if (Presets.colorMatch(this, f)) Imgcodecs.imread(f.path, Imgcodecs.IMREAD_COLOR) else null
+                var tBest = -1.0; var tScale = 0.0; var tried = false; var tRej = false
 
                 // true = cocok pada skala ini dan sudah diklik
                 fun probe(sc: Double): Boolean {
@@ -170,12 +202,25 @@ class ClickService : AccessibilityService() {
                         if (k < 1.0) Imgproc.INTER_AREA else Imgproc.INTER_LINEAR)
                     val r = Mat()
                     Imgproc.matchTemplate(gray, t, r, Imgproc.TM_CCOEFF_NORMED)
-                    val mm = Core.minMaxLoc(r)
-                    r.release(); t.release()
+                    var mm = Core.minMaxLoc(r)
                     if (mm.maxVal > tBest) { tBest = mm.maxVal; tScale = sc }
-                    if (mm.maxVal < thr) return false
+                    // periksa beberapa puncak: kalau warnanya salah, buang lalu cari puncak berikutnya
+                    var ok = false; var cx = 0; var cy = 0; var tries = 0
+                    while (!ok && mm.maxVal >= thr && tries < 4) {
+                        val x = mm.maxLoc.x.toInt(); val y = mm.maxLoc.y.toInt()
+                        if (t0c == null || t0c.empty() || colorOk(color(), t0c, x, y, tw, th)) {
+                            ok = true; cx = x; cy = y
+                        } else {
+                            tRej = true
+                            Imgproc.rectangle(r, Point((x - tw / 2).toDouble(), (y - th / 2).toDouble()),
+                                Point((x + tw / 2).toDouble(), (y + th / 2).toDouble()), Scalar(-1.0), -1)
+                            mm = Core.minMaxLoc(r); tries++
+                        }
+                    }
+                    r.release(); t.release()
+                    if (!ok) return false
                     goodScale[f.path] = sc
-                    tap(((mm.maxLoc.x + tw / 2.0) / ds).toFloat(), ((mm.maxLoc.y + th / 2.0) / ds).toFloat())
+                    tap(((cx + tw / 2.0) / ds).toFloat(), ((cy + th / 2.0) / ds).toFloat())
                     lastClick = System.currentTimeMillis()
                     return true
                 }
@@ -188,9 +233,9 @@ class ClickService : AccessibilityService() {
                     val c = tScale
                     hit = doubleArrayOf(0.94, 0.96, 0.98, 1.02, 1.04, 1.06).any { probe(c * it) }
                 }
-                t0.release()
+                t0.release(); t0c?.release()
                 if (!tried) { skipped++; scores.add("G${i + 1} –") }
-                else scores.add("G${i + 1} ${"%.2f".format(tBest)}/${"%.2f".format(thr)}")
+                else scores.add("G${i + 1} ${"%.2f".format(tBest)}/${"%.2f".format(thr)}" + if (tRej) " (warna beda)" else "")
                 if (hit) break
             }
             val now = System.currentTimeMillis()
@@ -201,7 +246,7 @@ class ClickService : AccessibilityService() {
                     if (skipped > 0) "\n$skipped gambar tidak bisa dipakai" else "")
             }
         } finally {
-            gray.release()
+            gray.release(); rgba.release(); colorMat?.release()
         }
     }
 
@@ -380,5 +425,6 @@ class ClickService : AccessibilityService() {
     companion object {
         @Volatile var instance: ClickService? = null
         const val THRESHOLD = 0.80
+        const val COLOR_TOL = 100.0 // jarak warna maksimum (skala 0..441); biru vs merah ~250
     }
 }
